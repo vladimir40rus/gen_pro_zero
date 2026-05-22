@@ -1,11 +1,48 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
-from typing import List, Tuple, Optional
+from typing import List, Dict, Any
 from app.models.tag import Tag
 from app.models.article import article_tag
 
 
 class TagService:
+    """Сервис для бизнес-логики тегов"""
+
+    @staticmethod
+    def format_tag_response(tag: Tag, article_count: int = None) -> Dict[str, Any]:
+        """
+        Форматирование тега для ответа
+        """
+        return {
+            "id": tag.id,
+            "name": tag.name,
+            "created_at": tag.created_at,
+            "articles_count": article_count or 0
+        }
+
+    @staticmethod
+    def format_tags_list(tags: List[Tag]) -> List[str]:
+        """
+        Форматирование списка тегов как список строк
+        """
+        return [tag.name for tag in tags]
+
+    @staticmethod
+    def format_popular_tags(popular_tags: List[dict]) -> List[dict]:
+        """
+        Форматирование популярных тегов
+        """
+        return [
+            {"name": tag["name"], "count": tag["count"]}
+            for tag in popular_tags
+        ]
+
+    @staticmethod
+    def normalize_tag_name(name: str) -> str:
+        """
+        Нормализация имени тега
+        """
+        return name.lower().strip()
 
     @staticmethod
     def get_all_tags(db: Session) -> List[str]:

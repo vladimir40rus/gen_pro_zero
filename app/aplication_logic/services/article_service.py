@@ -337,3 +337,6 @@ class ArticleService:
         articles = query.offset(offset).limit(limit).all()
 
         return articles, total
+
+def get_art_service():
+    return ArticleService()

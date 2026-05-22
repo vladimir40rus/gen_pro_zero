@@ -1,12 +1,16 @@
 from fastapi import APIRouter, Depends, Query,HTTPException, status, Path
 from sqlalchemy.orm import Session
 from typing import Optional
+
+from app.core.get_current_article import get_current_article, get_current_article_with_auth
+from app.db.repositories import ArticleRepository
 from app.db.session import get_db
 from app.aplication_logic.services.article_service import ArticleService
+from app.models.article import Article
 from app.schemas.article_sch import ArticlesResponse, ArticleResponseBase,ArticleResponse,NewArticleRequest,UpdateArticleRequest
 from app.core.get_current_user import get_current_user  # создадим позже
 from app.core.get_current_user import get_current_user_required  # для обязательной аутентификации
-from app.models.user import User
+
 
 router = APIRouter(prefix="/articles", tags=["Articles управление статьями"])
 
@@ -21,11 +25,8 @@ async def get_articles(
         limit: int = Query(20, ge=1, le=100, description="Количество записей на странице"),
         offset: int = Query(0, ge=0, description="Смещение для пагинации")
 ):
-    """
-    Возвращение списка статей с возможностью фильтрации
-    """
-    articles, total = ArticleService.get_articles(
-        db=db,
+    repo = ArticleRepository(db)
+    articles, total = repo.get_all(
         current_user_id=current_user_id,
         tag=tag,
         author=author,
@@ -34,7 +35,7 @@ async def get_articles(
         offset=offset
     )
 
-    # Обогащаем статьи данными пользователя
+    # Обогащаем статьи (логику обогащения можно вынести в сервис)
     enriched_articles = []
     for article in articles:
         enriched = ArticleService.enrich_article_with_user_data(
@@ -43,10 +44,7 @@ async def get_articles(
         )
         enriched_articles.append(ArticleResponseBase(**enriched))
 
-    return ArticlesResponse(
-        articles=enriched_articles,
-        articles_count=total
-    )
+    return ArticlesResponse(articles=enriched_articles, articles_count=total)
 
 
 # ========== POST /articles - СОЗДАНИЕ СТАТЬИ ==========
@@ -90,33 +88,21 @@ async def create_article(
 
 @router.get("/{slug}", response_model=ArticleResponse, summary="Получение статьи по slug")
 async def get_article_by_slug(
-        slug: str,
+        article: Article = Depends(get_current_article),
         db: Session = Depends(get_db),
         current_user_id: Optional[int] = Depends(get_current_user)  # опционально
 ):
-    """
-    Возвращает полную информацию о статье
-    """
-    article = ArticleService.get_article_by_slug(
-        db=db,
-        slug=slug,
-        current_user_id=current_user_id
-    )
-
-    if not article:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Article not found"}
-        )
-
-    # Обогащаем статью данными пользователя
+    """Возвращает полную информацию о статье"""
     enriched = ArticleService.enrich_article_with_user_data(
         article=article,
         current_user_id=current_user_id
     )
 
-    return ArticleResponse(article=ArticleResponseBase(**enriched))
+    # Увеличиваем счетчик просмотров
+    repo = ArticleRepository(db)
+    repo.increment_views(article)
 
+    return ArticleResponse(article=ArticleResponseBase(**enriched))
 
 # ========== PUT /articles/{slug} - ОБНОВЛЕНИЕ СТАТЬИ ==========
 
@@ -267,35 +253,21 @@ async def update_article(
     }
 )
 async def delete_article(
-        slug: str = Path(..., description="Уникальный идентификатор статьи", example="how-to-learn-javascript-in-2024"),
+        # slug: str = Path(..., description="Уникальный идентификатор статьи", example="how-to-learn-javascript-in-2024"),
+        article: Article = Depends(get_current_article_with_auth),  # 👈 используем зависимость!
         db: Session = Depends(get_db),
         current_user_id: int = Depends(get_current_user_required)
 ):
-    """
-    Удаление статьи
-
-    Требует авторизации. Удалить статью может только её автор.
-    """
-    # Получаем статью
-    article = ArticleService.get_article_by_slug(db, slug)
-
-    if not article:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Article not found"}
-        )
-
-    # Проверяем, что текущий пользователь - автор
+    """Удаление статьи (только автор)"""
     if article.author_id != current_user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"error": "You don't have permission to delete this article"}
         )
 
-    # Удаляем статью
-    ArticleService.delete_article(db, article)
+    repo = ArticleRepository(db)
+    repo.delete(article)
 
-    # Возвращаем 204 No Content (без тела ответа)
     return None
 
 

@@ -7,61 +7,22 @@ from app.models.user import User
 
 
 class CommentService:
-
-    @staticmethod
-    def get_comments(
-            db: Session,
-            article_id: int,
-            current_user_id: Optional[int] = None,
-            limit: int = 20,
-            offset: int = 0
-    ) -> Tuple[List[Comment], int]:
-        """
-        Получение комментариев к статье
-        """
-        # Сначала проверяем, существует ли статья
-        article = db.query(Article).filter(Article.id == article_id).first()
-        if not article:
-            return [], 0
-
-        # Запрос комментариев
-        query = db.query(Comment).options(
-            joinedload(Comment.author),
-            joinedload(Comment.article)
-        ).filter(Comment.article_id == article_id)
-
-        # Сортировка по дате создания (новые первыми)
-        query = query.order_by(desc(Comment.created_at))
-
-        total = query.count()
-        comments = query.offset(offset).limit(limit).all()
-
-        return comments, total
+    """Сервис для бизнес-логики комментариев"""
 
     @staticmethod
     def enrich_comment_with_user_data(
             comment: Comment,
             current_user_id: Optional[int]
     ) -> dict:
-        """
-        Обогащает комментарий данными текущего пользователя
-        """
+        """Обогащает комментарий данными текущего пользователя"""
         author = comment.author
 
         # Подсчет статистики автора
-        articles_count = 0
-        if hasattr(author, 'articles') and author.articles:
-            articles_count = len(author.articles)
+        articles_count = len(author.articles) if hasattr(author, 'articles') and author.articles else 0
+        followers_count = len(author.followers) if hasattr(author, 'followers') and author.followers else 0
+        following_count = len(author.following) if hasattr(author, 'following') and author.following else 0
 
-        followers_count = 0
-        if hasattr(author, 'followers') and author.followers:
-            followers_count = len(author.followers)
-
-        following_count = 0
-        if hasattr(author, 'following') and author.following:
-            following_count = len(author.following)
-
-        # Проверка, подписан ли пользователь на автора комментария
+        # Проверка, подписан ли пользователь на автора
         is_following = False
         if current_user_id and author and hasattr(author, 'followers'):
             is_following = any(
@@ -69,7 +30,7 @@ class CommentService:
                 for f in author.followers
             )
 
-        comment_dict = {
+        return {
             'id': comment.id,
             'body': comment.body,
             'article_id': comment.article_id,
@@ -86,7 +47,10 @@ class CommentService:
             }
         }
 
-        return comment_dict
+    @staticmethod
+    def check_comment_author(comment: Comment, user_id: int) -> bool:
+        """Проверка, является ли пользователь автором комментария"""
+        return comment.author_id == user_id
 
 #=========================СОЗДАЕМ POST КОММЕНТАРИИ К ПОСТУ================
     @staticmethod

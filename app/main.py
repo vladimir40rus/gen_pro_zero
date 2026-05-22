@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 import uvicorn
-from app.api.routers.mainrouter import router as mainrouter
+from app.present.api.mainrouter import router as mainrouter
 
 app = FastAPI(
     title="Блоговая платформа"

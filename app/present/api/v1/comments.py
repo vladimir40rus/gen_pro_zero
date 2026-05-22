@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Path, Query
 from sqlalchemy.orm import Session
 from typing import Optional
+from app.db.repositories import ArticleRepository, CommentRepository
+from app.core.get_current_comment import get_current_comment
 from app.db.session import get_db
 from app.aplication_logic.services.comment_service import CommentService
 from app.models.comment import Comment
@@ -64,15 +66,10 @@ async def get_comments(
         db: Session = Depends(get_db),
         current_user_id: Optional[int] = Depends(get_current_user)
 ):
-    """
-    Получение комментариев к статье
-
-    - **slug**: уникальный идентификатор статьи
-    - **limit**: количество комментариев на странице (макс. 100)
-    - **offset**: смещение для пагинации
-    """
-    # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
+    """Получение комментариев к статье"""
+    # Используем репозиторий для поиска статьи
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
     if not article:
         raise HTTPException(
@@ -80,11 +77,10 @@ async def get_comments(
             detail={"error": "Article not found"}
         )
 
-    # Получаем комментарии
-    comments, total = CommentService.get_comments(
-        db=db,
+    # Используем репозиторий для получения комментариев
+    comment_repo = CommentRepository(db)
+    comments, total = comment_repo.get_by_article(
         article_id=article.id,
-        current_user_id=current_user_id,
         limit=limit,
         offset=offset
     )
@@ -173,16 +169,10 @@ async def create_comment(
         db: Session = Depends(get_db),
         current_user_id: int = Depends(get_current_user_required)
 ):
-    """
-    Добавление комментария к статье
-
-    Требует авторизации. Создает новый комментарий от имени текущего пользователя.
-
-    - **slug**: уникальный идентификатор статьи
-    - **body**: текст комментария (обязательное поле)
-    """
-    # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
+    """Добавление комментария к статье"""
+    # ✅ Используем репозиторий для поиска статьи
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
     if not article:
         raise HTTPException(
@@ -190,28 +180,21 @@ async def create_comment(
             detail={"error": "Article not found"}
         )
 
-    try:
-        # Создаем комментарий
-        comment = CommentService.create_comment(
-            db=db,
-            article_id=article.id,
-            author_id=current_user_id,
-            body=comment_data.comment.body
-        )
+    # ✅ Используем репозиторий для создания комментария
+    comment_repo = CommentRepository(db)
+    comment = comment_repo.create(
+        article_id=article.id,
+        author_id=current_user_id,
+        body=comment_data.comment.body
+    )
 
-        # Обогащаем комментарий данными пользователя
-        enriched = CommentService.enrich_comment_with_user_data(
-            comment=comment,
-            current_user_id=current_user_id
-        )
+    # Обогащаем комментарий данными пользователя
+    enriched = CommentService.enrich_comment_with_user_data(
+        comment=comment,
+        current_user_id=current_user_id
+    )
 
-        return CommentResponse(comment=CommentResponseBase(**enriched))
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": str(e)}
-        )
+    return CommentResponse(comment=CommentResponseBase(**enriched))
 
 
 # ========== PUT /articles/{slug}/comments/{id} - ОБНОВЛЕНИЕ КОММЕНТАРИЯ ==========
@@ -292,53 +275,34 @@ async def update_comment(
         comment_id: int = Path(..., description="ID комментария", examples={"example": {"value": 789}}),
 
         db: Session = Depends(get_db),
-        current_user_id: int = Depends(get_current_user_required)
+        current_user_id: int = Depends(get_current_user_required),
+        comment: Comment = Depends(get_current_comment)
 ):
     """
-    Редактирование комментария
-
-    Требует авторизации. Обновить комментарий может только его автор.
-
-    - **slug**: уникальный идентификатор статьи
-    - **comment_id**: ID комментария
-    - **body**: новый текст комментария
+    Редактирование комментария (только автор)
     """
-    # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
+    # ✅ Проверяем, что комментарий принадлежит этой статье
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
-    if not article:
+    if not article or comment.article_id != article.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Article not found"}
+            detail={"error": "Comment not found for this article"}
         )
 
-    # Находим комментарий
-    comment = db.query(Comment).filter(
-        Comment.id == comment_id,
-        Comment.article_id == article.id
-    ).first()
-
-    if not comment:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Comment not found"}
-        )
-
-    # Проверяем, что текущий пользователь - автор комментария
+    # ✅ Проверяем права (через репозиторий или напрямую)
     if comment.author_id != current_user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"error": "You don't have permission to edit this comment"}
         )
 
-    # Обновляем комментарий
-    updated_comment = CommentService.update_comment(
-        db=db,
-        comment=comment,
-        body=comment_data.comment.body
-    )
+    # ✅ Обновляем через репозиторий
+    comment_repo = CommentRepository(db)
+    updated_comment = comment_repo.update(comment, comment_data.comment.body)
 
-    # Обогащаем комментарий данными пользователя
+    # Обогащаем комментарий
     enriched = CommentService.enrich_comment_with_user_data(
         comment=updated_comment,
         current_user_id=current_user_id
@@ -390,45 +354,29 @@ async def delete_comment(
                          examples={"example": {"value": "how-to-learn-javascript-in-2024"}}),
         comment_id: int = Path(..., description="ID комментария", examples={"example": {"value": 789}}),
         db: Session = Depends(get_db),
-        current_user_id: int = Depends(get_current_user_required)
+        current_user_id: int = Depends(get_current_user_required),
+        comment: Comment = Depends(get_current_comment)
 ):
-    """
-    Удаление комментария
+    """Удаление комментария (только автор)"""
+    # ✅ Проверяем, что комментарий принадлежит этой статье
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
-    Требует авторизации. Удалить комментарий может только его автор.
-
-    - **slug**: уникальный идентификатор статьи
-    - **comment_id**: ID комментария
-    """
-    # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
-
-    if not article:
+    if not article or comment.article_id != article.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Article not found"}
+            detail={"error": "Comment not found for this article"}
         )
 
-    # Находим комментарий
-    comment = db.query(Comment).filter(
-        Comment.id == comment_id,
-        Comment.article_id == article.id
-    ).first()
-
-    if not comment:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error": "Comment not found"}
-        )
-
-    # Проверяем, что текущий пользователь - автор комментария
+    # ✅ Проверяем права
     if comment.author_id != current_user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"error": "You don't have permission to delete this comment"}
         )
 
-    # Удаляем комментарий
-    CommentService.delete_comment(db, comment)
+    # ✅ Удаляем через репозиторий
+    comment_repo = CommentRepository(db)
+    comment_repo.delete(comment)
 
     return None

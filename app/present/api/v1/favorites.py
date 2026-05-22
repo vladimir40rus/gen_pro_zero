@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Path
 from sqlalchemy.orm import Session
+
+from app.db.repositories import FavoriteRepository, ArticleRepository
 from app.db.session import get_db
 from app.aplication_logic.services.favorite_service import FavoriteService
 from app.aplication_logic.services.article_service import ArticleService
@@ -88,7 +90,8 @@ async def favorite_article(
     Требует авторизации. Добавляет статью в избранное текущего пользователя.
     """
     # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
     if not article:
         raise HTTPException(
@@ -96,31 +99,31 @@ async def favorite_article(
             detail={"error": "Article not found"}
         )
 
-    try:
-        # Добавляем в избранное
-        result = FavoriteService.add_to_favorites(
-            db=db,
-            user_id=current_user_id,
-            article_id=article.id
-        )
-
-        # Обогащаем статью данными пользователя
-        enriched = ArticleService.enrich_article_with_user_data(
-            article=article,
-            current_user_id=current_user_id
-        )
-
-        # Обновляем статус избранного
-        enriched['favorited'] = True
-        enriched['favorites_count'] = result['favorites_count']
-
-        return ArticleResponse(article=ArticleResponseBase(**enriched))
-
-    except ValueError as e:
+    # Проверяем, не добавлена ли уже статья в избранное
+    fav_repo = FavoriteRepository(db)
+    if fav_repo.is_favorited(current_user_id, article.id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"error": str(e)}
+            detail={"error": "Article already in favorites"}
         )
+
+    # Добавляем в избранное
+    fav_repo.add(current_user_id, article.id)
+
+    # Получаем обновленное количество лайков
+    favorites_count = fav_repo.get_article_favorited_count(article.id)
+
+    # Обогащаем статью данными пользователя
+    enriched = ArticleService.enrich_article_with_user_data(
+        article=article,
+        current_user_id=current_user_id
+    )
+
+    # Обновляем статус избранного
+    enriched['favorited'] = True
+    enriched['favorites_count'] = favorites_count
+
+    return ArticleResponse(article=ArticleResponseBase(**enriched))
 
 
 # ========== DELETE /articles/{slug}/favorite - УДАЛИТЬ ИЗ ИЗБРАННОГО ==========
@@ -201,7 +204,8 @@ async def unfavorite_article(
     Требует авторизации. Удаляет статью из избранного текущего пользователя.
     """
     # Находим статью по slug
-    article = db.query(Article).filter(Article.slug == slug).first()
+    article_repo = ArticleRepository(db)
+    article = article_repo.get_by_slug(slug)
 
     if not article:
         raise HTTPException(
@@ -209,28 +213,28 @@ async def unfavorite_article(
             detail={"error": "Article not found"}
         )
 
-    try:
-        # Удаляем из избранного
-        result = FavoriteService.remove_from_favorites(
-            db=db,
-            user_id=current_user_id,
-            article_id=article.id
-        )
-
-        # Обогащаем статью данными пользователя
-        enriched = ArticleService.enrich_article_with_user_data(
-            article=article,
-            current_user_id=current_user_id
-        )
-
-        # Обновляем статус избранного
-        enriched['favorited'] = False
-        enriched['favorites_count'] = result['favorites_count']
-
-        return ArticleResponse(article=ArticleResponseBase(**enriched))
-
-    except ValueError as e:
+    # Проверяем, есть ли статья в избранном
+    fav_repo = FavoriteRepository(db)
+    if not fav_repo.is_favorited(current_user_id, article.id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"error": str(e)}
+            detail={"error": "Article not in favorites"}
         )
+
+    # Удаляем из избранного
+    fav_repo.remove(current_user_id, article.id)
+
+    # Получаем обновленное количество лайков
+    favorites_count = fav_repo.get_article_favorited_count(article.id)
+
+    # Обогащаем статью данными пользователя
+    enriched = ArticleService.enrich_article_with_user_data(
+        article=article,
+        current_user_id=current_user_id
+    )
+
+    # Обновляем статус избранного
+    enriched['favorited'] = False
+    enriched['favorites_count'] = favorites_count
+
+    return ArticleResponse(article=ArticleResponseBase(**enriched))

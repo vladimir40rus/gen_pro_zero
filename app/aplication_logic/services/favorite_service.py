@@ -1,12 +1,46 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import Optional
+from typing import Optional, Dict, Any
 from app.models.favorite import Favorite
 from app.models.article import Article
 from app.models.user import User
 
 
 class FavoriteService:
+    """Сервис для бизнес-логики избранного"""
+
+    @staticmethod
+    def get_favorite_status(
+            article: Article,
+            current_user_id: Optional[int]
+    ) -> bool:
+        """
+        Получение статуса избранного для статьи
+        """
+        if not current_user_id or not hasattr(article, 'favorites'):
+            return False
+
+        return any(
+            getattr(fav, 'user_id', None) == current_user_id
+            for fav in article.favorites
+        )
+
+    @staticmethod
+    def format_favorite_response(
+            article: Article,
+            current_user_id: Optional[int],
+            favorites_count: int
+    ) -> Dict[str, Any]:
+        """
+        Форматирование ответа для избранного
+        """
+        return {
+            "article_id": article.id,
+            "slug": article.slug,
+            "title": article.title,
+            "favorited": FavoriteService.get_favorite_status(article, current_user_id),
+            "favorites_count": favorites_count
+        }
 
     @staticmethod
     def add_to_favorites(
