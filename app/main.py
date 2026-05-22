@@ -1,11 +1,14 @@
 from fastapi import FastAPI
 import uvicorn
 from app.present.api.mainrouter import router as mainrouter
+from app.core.config import settings
 
 app = FastAPI(
-    title="Блоговая платформа"
+    title=settings.title
+
 )
 app.include_router(mainrouter)
+
 
 # @app.post("/users",tags=["Users управление пользователями и профилями"],
 #           response_model=ResponseModel,
